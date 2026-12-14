@@ -1,0 +1,97 @@
+name: Build FengXing APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/emulator \
+            /usr/local/lib/android/sdk/system-images /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/lib/android/sdk/platform-tools 2>/dev/null || true
+          df -h / | tail -1
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;28.0.13004108"
+          accept-android-sdk-licenses: true
+
+      - name: Install API 37 platform if available
+        run: sdkmanager --channel=3 "platforms;android-37" || echo "API 37 not available, continuing"
+
+      - name: Install gomobile
+        run: |
+          go install github.com/sagernet/gomobile/cmd/gomobile@v0.1.12
+          go install github.com/sagernet/gomobile/cmd/gobind@v0.1.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          ls "$(go env GOPATH)/bin"
+
+      - name: Build libbox.aar
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.0.13004108"
+          echo "NDK: $ANDROID_NDK_HOME"
+          ls "$ANDROID_NDK_HOME" | head -3
+          git init sing-box-src
+          cd sing-box-src
+          git remote add origin https://github.com/SagerNet/sing-box.git
+          git fetch --depth 1 origin 824dbcfb4dd0a95921840b1737b950cde590241e
+          git checkout FETCH_HEAD
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64
+          ls -lh *.aar
+          mkdir -p ../app/libs
+          cp libbox.aar ../app/libs/libbox.aar
+          cd ..
+          rm -rf sing-box-src
+          go clean -modcache || true
+          rm -rf ~/.gradle/caches/modules-2/files-2.1/androidx.compose* 2>/dev/null || true
+          echo "--- 打包前磁盘 ---"
+          df -h / | tail -1
+          du -sh ~/go 2>/dev/null || true
+
+      - name: Upload libbox fallback
+        uses: actions/upload-artifact@v4
+        with:
+          name: libbox-aar
+          path: app/libs/libbox.aar
+
+      - name: Restore keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+          printf 'KEYSTORE_PASS=%s\nALIAS_NAME=%s\nALIAS_PASS=%s\n' \
+            "${{ secrets.KEYSTORE_PASS }}" \
+            "${{ secrets.ALIAS_NAME }}" \
+            "${{ secrets.ALIAS_PASS }}" > local.properties
+
+      - name: Build Play Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assemblePlayRelease --no-daemon -x lintVitalRelease -x lintVitalAnalyzePlayRelease
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fengxing-play-release
+          path: app/build/outputs/apk/play/release/*.apk

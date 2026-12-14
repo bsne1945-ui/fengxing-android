@@ -1,0 +1,34 @@
+*.iml
+.gradle
+.kotlin/
+/local.properties
+/.idea/
+.DS_Store
+build/
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+/app/libs/
+/service-account-credentials.json
+/CLAUDE.md
+/.claude/
+/app/release.keystore
+
+# Signing and credentials — never commit
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+
+# Local default-node configuration with real credentials
+default_config.local.json
+app/src/main/assets/default_config.local.json
+
+# Build outputs
+*.apk
+*.aab
